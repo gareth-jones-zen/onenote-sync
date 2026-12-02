@@ -32,10 +32,8 @@ public static class Pull
             }
             if (!dryRun)
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                var temp = target + ".tmp";
-                File.WriteAllBytes(temp, html);
-                File.Move(temp, target, overwrite: true);
+                // Replaced in one step, retried while OneDrive or the indexer has it open, named if it still can't.
+                WinBackground.AtomicFile.Write(target, html, "the pulled page");
             }
             written.Add(target);
             log($"{(dryRun ? "would write" : "wrote")}  {Path.GetFileName(target)} ({item.Title})");

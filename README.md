@@ -102,7 +102,10 @@ sections = ["Digital", "My team"]
 Also:
 - `msal_cache`: another tool's token cache, to share its sign-in;
 - `tenant`: a tenant id, to pin sign-in to one organisation;
-- `state_file`, `log_file`, `backups`: by default under `%LOCALAPPDATA%\onenote-sync\`.
+- `state_file`, `log_file`, `backups`: by default under `%LOCALAPPDATA%\onenote-sync\`;
+- `settle_minutes` (1.6.0, top level, usually in the base): how long after the laptop wakes or you log on a pull
+  that fails with a network, sign-in or file-lock error is retried quietly (after 15 s, then every 30 s) before it
+  counts as a failure. Default 5; 0 turns it off; a whole number up to 60.
 
 Paths may use `~` and `%VARIABLES%`; a relative path is relative to the settings file. The file is
 read strictly: a key or table given twice is an error, not a silent override.
@@ -220,6 +223,10 @@ with both is refused.
   until someone runs `sign-in`.
 - **A failure is notified only after three in a row**, and once until a pull succeeds: a single
   dropped connection that the next run gets past isn't something to act on.
+- **Just after a wake or logon it retries in the loop** (1.6.0): for `settle_minutes` (default 5) a network,
+  sign-in or file-lock failure is retried after 15 s, then every 30 s, logged as `settle: held, not notified: ...`,
+  not notified or counted. If it's still failing once the window has passed, it's handled as above, with "(also
+  failing since 08:44, just after waking)" added. Any other failure is handled at once, as before.
 - **It logs `alive` hourly.** A silent log means a stuck watcher, not a quiet page.
 
 **`autostart on`** copies both programs to `%LOCALAPPDATA%\Programs\onenote-sync` (unless they're

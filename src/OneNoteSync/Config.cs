@@ -98,7 +98,8 @@ public sealed partial class Config
 
     /// <summary>Every top-level setting: what a base file may supply.</summary>
     public static readonly string[] KnownKeys =
-        ["login_hint", "tenant", "msal_cache", "state_file", "log_file", "backups", "notebook", "pull", "post", "status", "schedule"];
+        ["login_hint", "tenant", "msal_cache", "state_file", "log_file", "backups", "notebook", "pull", "post", "status", "schedule",
+         WinBackground.Settling.SettingName];
 
     /// <summary>The watcher's defaults, as before [schedule] (1.4.0): every 15 minutes, 07:00-19:00, Mon-Fri.</summary>
     public static readonly WinBackground.ScheduleSettings DefaultSchedule = new()
@@ -200,6 +201,16 @@ public sealed partial class Config
         catch (Exception error) when (error is not (IOException or UnauthorizedAccessException or UsageException))
         {
             throw new UsageException($"{full}: {error.Message.TrimEnd()}");
+        }
+        // settle_minutes (top level, usually from the base): how long after a wake or logon a failure is retried
+        // quietly before it's notified; 5 when absent, 0 for off. Set for the whole process (the watcher reloads).
+        try
+        {
+            WinBackground.Settling.Configure(raw, full);
+        }
+        catch (FormatException error)
+        {
+            throw new UsageException(error.Message);
         }
         var folder = System.IO.Path.GetDirectoryName(full)!;
         var local = Local(env);

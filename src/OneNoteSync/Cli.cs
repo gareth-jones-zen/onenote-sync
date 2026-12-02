@@ -154,7 +154,7 @@ public static class Cli
         catch (Exception error)
         {
             // Python printed a traceback here; the type and message are what it ended with.
-            host.Err.WriteLine($"{error.GetType().Name}: {error.Message}");
+            host.Err.WriteLine(WinBackground.FailureText.Line(error));
             return 1;
         }
     }

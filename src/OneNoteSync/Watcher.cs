@@ -20,6 +20,11 @@ public sealed class WatchHost
     public Action<string, IReadOnlyList<string>> Notify { get; init; } = Toast.Notify;
     public Func<string, NamedLock?> Lock { get; init; } = Locks.SingleInstance;
     public Func<string, Config> Reload { get; init; } = path => Config.Load(path);
+
+    /// <summary>How a pull that fails just after a wake or logon is retried (background-tools-lib's Settle): the
+    /// machine's wakes and the settle_minutes window when null. The waits go through <see cref="Sleep"/> unless
+    /// these give their own Delay. Tests give a fake clock and wake.</summary>
+    public SettleOptions? Settle { get; init; }
 }
 
 /// <summary>Watch mode: pull every every_minutes, in working hours, so the files are never far behind the page.
@@ -53,6 +58,21 @@ public static class Watcher
             + $"{pull.HoursFrom}-{pull.HoursTo}{(pull.Weekdays ? " Mon-Fri" : "")}");
         if (pull.ScheduleFromOldKeys)
             log("settings: [pull] every_minutes, hours and weekdays are the old form; move them to [schedule] (README, Settings)");
+        var given = host.Settle;
+        var settle = new SettleOptions
+        {
+            Settling = given?.Settling,
+            Window = given?.Window,
+            FirstRetry = given?.FirstRetry ?? TimeSpan.FromSeconds(15),
+            RetryEvery = given?.RetryEvery ?? TimeSpan.FromSeconds(30),
+            Classify = given?.Classify,
+            What = "pull",
+            Delay = given?.Delay ?? ((wait, _) =>
+            {
+                host.Sleep(wait);
+                return Task.CompletedTask;
+            }),
+        };
         double nextPull = 0, beat = host.Time();
         string? failing = null;
         var streak = 0;   // failures in a row
@@ -65,23 +85,30 @@ public static class Watcher
                 {
                     try
                     {
-                        config = host.Reload(config.Path);
-                        // A reload without [pull] fails this run; the schedule keeps the last good settings (the
-                        // Python crashed on the next tick).
-                        pull = config.Pull ?? throw new UsageException($"{config.Path} has no [pull] section.");
-                        Pull.Run(config, notebookFor(config), log: log);
+                        // Just after a wake or logon, a network, sign-in or file-lock failure is retried here, 15 s
+                        // then every 30 s, until it works or the settling window has passed; only then is it
+                        // handled below (Settle.Note adds when it started failing). A write whose delivery is
+                        // unknown is never retried (Transient leaves IDeliveryUnknown alone); pull only reads.
+                        Settle.Run(() =>
+                        {
+                            config = host.Reload(config.Path);
+                            // A reload without [pull] fails this run; the schedule keeps the last good settings (the
+                            // Python crashed on the next tick).
+                            pull = config.Pull ?? throw new UsageException($"{config.Path} has no [pull] section.");
+                            Pull.Run(config, notebookFor(config), log: log);
+                        }, log, settle);
                         (failing, streak) = (null, 0);
                     }
                     catch (SignInNeededException error)
                     {
-                        log($"sign-in needed: {error.Message}");
+                        log($"sign-in needed: {error.Message}{Settle.Note(error)}");
                         if (failing != "sign-in")
-                            host.Notify("onenote-sync needs a sign-in", [Cut(error.Message, 300)]);
+                            host.Notify("onenote-sync needs a sign-in", [Cut(error.Message + Settle.Note(error), 300)]);
                         failing = "sign-in";
                     }
                     catch (Exception error)
                     {
-                        var what = $"{error.GetType().Name}: {error.Message}";
+                        var what = FailureText.Line(error) + Settle.Note(error);
                         log($"pull failed: {what}");
                         streak++;
                         if (streak == 3)

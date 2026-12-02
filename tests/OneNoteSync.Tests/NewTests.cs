@@ -637,10 +637,21 @@ public class LockAndWatcherTests
         }
     }
 
-    private static (List<string> Log, List<string> Notes, int Pulls) RunWatcher(Func<int, Exception?> fail, int ticks, Clock? clock = null)
+    /// <summary>Wakes for Settle, on the test's clock (UTC is the clock's local time, so no time zone matters).</summary>
+    private sealed class FakeWakes(DateTime? wakeUtc) : IWakeSource
+    {
+        public DateTime? LastWakeUtc() => wakeUtc;
+        public DateTime? LogonUtc() => null;
+    }
+
+    private static DateTime Utc(DateTime local) => DateTime.SpecifyKind(local, DateTimeKind.Utc);
+
+    private static (List<string> Log, List<string> Notes, int Pulls) RunWatcher(Func<int, Exception?> fail, int ticks, Clock? clock = null,
+        DateTime? wakeUtc = null)
     {
         using var temp = new TempDir();
         clock ??= new Clock();
+        var settling = new Settling(new FakeWakes(wakeUtc), () => Utc(clock.Now), TimeSpan.Zero);
         var log = new List<string>();
         var notes = new List<string>();
         var pulls = 0;
@@ -654,6 +665,7 @@ public class LockAndWatcherTests
             Notify = (title, _) => notes.Add(title),
             Lock = name => new NamedLock(name + Guid.NewGuid().ToString("N")) is var l && l.Acquire(0) ? l : null,
             Reload = _ => temp.Config,
+            Settle = new SettleOptions { Settling = settling, Window = TimeSpan.FromMinutes(5) },
         };
         Watcher.Run(temp.Config, _ =>
         {
@@ -683,6 +695,68 @@ public class LockAndWatcherTests
         Assert.Contains("pull failed: HttpRequestException: No such host is known.", log);
         var (_, signIn, _) = RunWatcher(_ => new SignInNeededException("Sign in again"), 2 * 60);
         Assert.Equal(["onenote-sync needs a sign-in"], signIn);
+    }
+
+    [Fact]
+    public void Just_after_a_wake_a_failing_pull_is_retried_in_the_loop_and_not_notified()
+    {
+        // Woke 20 s before the first pull; the network is back by the third try (15 s, then 30 s on).
+        var clock = new Clock();
+        var (log, notes, pulls) = RunWatcher(n => n <= 2 ? new HttpRequestException(HttpRequestError.NameResolutionError, "No such host is known.") : null, 10, clock,
+            Utc(clock.Now).AddSeconds(-20));
+        Assert.Empty(notes);
+        Assert.Equal(3, pulls);
+        Assert.Equal(2, log.Count(l => l.StartsWith("settle: held, not notified: pull failed", StringComparison.Ordinal)));
+        Assert.Contains(log, l => l.StartsWith("settle: pull worked on try 3", StringComparison.Ordinal));
+        Assert.DoesNotContain(log, l => l.StartsWith("pull failed", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_sign_in_still_failing_after_the_window_is_notified_with_when_it_started()
+    {
+        var clock = new Clock();
+        var (log, notes, _) = RunWatcher(_ => new SignInNeededException("Sign in again"), 10, clock, Utc(clock.Now).AddSeconds(-20));
+        Assert.Equal(["onenote-sync needs a sign-in"], notes);
+        Assert.Contains(log, l => l.StartsWith("sign-in needed: Sign in again (also failing since", StringComparison.Ordinal)
+                                  && l.EndsWith("just after waking)", StringComparison.Ordinal));
+        Assert.Contains(log, l => l.Contains("still failing after the first 5 minutes", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_failure_that_is_not_transient_is_not_held_after_a_wake()
+    {
+        var clock = new Clock();
+        var (log, _, pulls) = RunWatcher(n => n == 1 ? new InvalidOperationException("a bug") : null, 3, clock, Utc(clock.Now).AddSeconds(-20));
+        Assert.Equal(1, pulls);
+        Assert.Contains("pull failed: InvalidOperationException: a bug", log);
+        Assert.DoesNotContain(log, l => l.StartsWith("settle:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Settle_minutes_is_a_top_level_setting()
+    {
+        using var temp = new TempDir();
+        var text = File.ReadAllText(temp.Config.Path);
+        File.WriteAllText(temp.Config.Path, "settle_minutes = 3\n" + text);
+        Assert.Equal("Weekly", Config.Load(temp.Config.Path).Notebook);   // accepted (Settling.Window is the process's, so not read here)
+        File.WriteAllText(temp.Config.Path, "settle_minutes = \"soon\"\n" + text);
+        var error = Assert.Throws<UsageException>(() => Config.Load(temp.Config.Path));
+        Assert.Contains("settle_minutes", error.Message, StringComparison.Ordinal);
+        Assert.Contains(Config.KnownKeys, k => k == "settle_minutes");   // a base file may supply it
+    }
+
+    [Fact]
+    public void A_state_file_is_replaced_whole()
+    {
+        using var temp = new TempDir();
+        var path = temp.Combine("sub", "state.json");
+        var state = new OrderedDictionary<string, OrderedDictionary<string, string>>(StringComparer.Ordinal)
+        {
+            ["page"] = new(StringComparer.Ordinal) { ["Team"] = "text" },
+        };
+        StateFile.Save(path, state);
+        Assert.Equal("text", StateFile.Load(path)["page"]["Team"]);
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(path)!, "*.tmp"));
     }
 
     [Fact]

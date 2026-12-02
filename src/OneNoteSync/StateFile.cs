@@ -69,14 +69,11 @@ public static class StateFile
         return json;
     }
 
-    /// <summary>Replace the file through a .tmp beside it, so a crash never leaves half a file.</summary>
-    public static void Save(string path, OrderedDictionary<string, OrderedDictionary<string, string>> state)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-        var temp = path + ".tmp";
-        File.WriteAllBytes(temp, Bytes(state));
-        File.Move(temp, path, overwrite: true);
-    }
+    /// <summary>Replace the file through a .tmp beside it, so a crash never leaves half a file; a replace refused
+    /// while another program has the file open (antivirus, OneDrive) is retried, and one that still fails names
+    /// the file (WinBackground's AtomicFile).</summary>
+    public static void Save(string path, OrderedDictionary<string, OrderedDictionary<string, string>> state) =>
+        WinBackground.AtomicFile.Write(path, Bytes(state), "onenote-sync's record of what was posted");
 }
 
 /// <summary>Weeks whose page post tried to create but couldn't confirm (no answer, or a 5xx): {week: when}, in a
@@ -126,9 +123,8 @@ public static class Unconfirmed
         var json = new JsonObject();
         foreach (var (week, when) in weeks)
             json[week] = when;
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-        var temp = path + ".tmp";
-        File.WriteAllText(temp, json.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n", new UTF8Encoding(false));
-        File.Move(temp, path, overwrite: true);
+        WinBackground.AtomicFile.Write(path,
+            new UTF8Encoding(false).GetBytes(json.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n"),
+            "onenote-sync's record of pages created but not confirmed");
     }
 }
