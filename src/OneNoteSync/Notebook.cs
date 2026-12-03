@@ -58,6 +58,10 @@ public sealed class OneNoteException(int status, string message) : Exception(mes
     public int Status { get; } = status;
 }
 
+/// <summary>The notebook, or its section, isn't among those this person can open (1.7.0): not shared with them, or
+/// renamed. Still a UsageException for the commands a person runs; a pull treats it as a notebook it can't read.</summary>
+public sealed class NotebookMissingException(string message) : UsageException(message);
+
 public static partial class Dates
 {
     [GeneratedRegex(@"^(\d{4}-\d{2}-\d{2})\b", RegexOptions.CultureInvariant)]

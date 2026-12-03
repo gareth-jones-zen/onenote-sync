@@ -106,6 +106,9 @@ Also:
 - `settle_minutes` (1.6.0, top level, usually in the base): how long after the laptop wakes or you log on a pull
   that fails with a network, sign-in or file-lock error is retried quietly (after 15 s, then every 30 s) before it
   counts as a failure. Default 5; 0 turns it off; a whole number up to 60.
+- `[review]` (1.7.0, optional; usually `source = "onenote-sync"` here, with the file from the base): where a notebook
+  you can't read is raised (below). `file`, `source`, and `lock` optional, as background-tools-lib's `ReviewSettings`.
+  Without it, that's only logged.
 
 Paths may use `~` and `%VARIABLES%`; a relative path is relative to the settings file. The file is
 read strictly: a key or table given twice is an error, not a silent override.
@@ -128,6 +131,17 @@ own). It logs `repaired` when it does. A page with nothing out of place is still
 OneNote's dates: a page copied from a template keeps the template's `lastModifiedDateTime` (pages
 from November 2026 reported November 2024), and ordering by creation date put an untitled page
 first. Untitled pages and a `TEMPLATE` page are ignored.
+
+**A notebook you can't read is skipped, not failed (1.7.0).** When the notebook isn't among those you can open (not
+shared with you, or renamed), its section is missing, or Graph answers 403 with the permission held or 404, a pull
+writes nothing and logs `<notebook> / <section>: access refused, skipped: ...` (again at most hourly). With `[review]`
+set, one `access/refused` item is raised (queue source `access`, shared with the other tools that read someone else's
+content, so one review guide covers them all; fields `tool`, `name`, `reason`, `since`, `fix`): raised once, not
+again while it stays unreadable even if you've cleared it, and cleared when the notebook reads again or the settings
+name another. The watcher never notifies it or counts it as a failed pull. What's refused is remembered in
+`onenote-sync-access-refused.json` beside `state_file` (background-tools-lib's `AccessRefusals`). `pull --dry-run`
+only logs it; `post`, `pages` and `status` still stop with the error, as a person running them wants. A missing
+permission, a lapsed sign-in or the network fails as before.
 
 ## Status
 

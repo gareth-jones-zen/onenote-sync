@@ -99,7 +99,7 @@ public sealed partial class Config
     /// <summary>Every top-level setting: what a base file may supply.</summary>
     public static readonly string[] KnownKeys =
         ["login_hint", "tenant", "msal_cache", "state_file", "log_file", "backups", "notebook", "pull", "post", "status", "schedule",
-         WinBackground.Settling.SettingName];
+         "review", WinBackground.Settling.SettingName];
 
     /// <summary>The watcher's defaults, as before [schedule] (1.4.0): every 15 minutes, 07:00-19:00, Mon-Fri.</summary>
     public static readonly WinBackground.ScheduleSettings DefaultSchedule = new()
@@ -146,6 +146,13 @@ public sealed partial class Config
     public required string StateFile { get; init; }
     public required string LogFile { get; init; }
     public required string Backups { get; init; }
+
+    /// <summary>[review], or null (1.7.0): where a notebook you can't read is raised, as one access/refused item.
+    /// Without it, that's only logged.</summary>
+    public ReviewQueue.ReviewSettings? Review { get; init; }
+
+    /// <summary>The notebook and section as one name: what an access item and its record are keyed by.</summary>
+    public string NotebookName => $"{Notebook} / {Section}";
 
     /// <summary>The real environment; an empty name is no variable.</summary>
     public static string? Environment(string name) =>
@@ -273,9 +280,23 @@ public sealed partial class Config
             statusSections = sectionArray.Select(Str).ToList();
         }
 
+        ReviewQueue.ReviewSettings? review = null;
+        if (raw.TryGetValue("review", out var rv))
+        {
+            try
+            {
+                review = ReviewQueue.ReviewSettings.Read(rv, full, value => PathSetting(value, folder, env));
+            }
+            catch (FormatException error)
+            {
+                throw new UsageException(error.Message);
+            }
+        }
+
         return new Config
         {
             Path = full,
+            Review = review,
             Owner = Str(notebook["owner"]),
             Notebook = Str(notebook["name"]),
             Section = Str(notebook["section"]),

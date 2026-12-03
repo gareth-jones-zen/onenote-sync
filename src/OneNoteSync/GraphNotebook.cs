@@ -86,10 +86,10 @@ public sealed class GraphNotebook : IOneNote
         {
             var notebooks = All($"{root}/notebooks?$select=id,displayName");
             var notebook = notebooks.FirstOrDefault(n => PyStr.Lower(Name(n)) == PyStr.Lower(notebookName))
-                ?? throw new UsageException($"No notebook called {Py.ReprString(notebookName)} (found: {string.Join(", ", notebooks.Select(Name))})");
+                ?? throw new NotebookMissingException($"No notebook called {Py.ReprString(notebookName)} (found: {string.Join(", ", notebooks.Select(Name))})");
             var sections = All($"{root}/notebooks/{(string?)notebook["id"]}/sections?$select=id,displayName");
             var found = sections.FirstOrDefault(s => PyStr.Lower(Name(s)) == PyStr.Lower(sectionName))
-                ?? throw new UsageException($"No section called {Py.ReprString(sectionName)} in {Py.ReprString(notebookName)}");
+                ?? throw new NotebookMissingException($"No section called {Py.ReprString(sectionName)} in {Py.ReprString(notebookName)}");
             section = (string?)found["id"] ?? "";
         }
         return section;
