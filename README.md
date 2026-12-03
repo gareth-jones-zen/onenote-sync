@@ -240,7 +240,9 @@ with both is refused.
 - **Just after a wake or logon it retries in the loop** (1.6.0): for `settle_minutes` (default 5) a network,
   sign-in or file-lock failure is retried after 15 s, then every 30 s, logged as `settle: held, not notified: ...`,
   not notified or counted. If it's still failing once the window has passed, it's handled as above, with "(also
-  failing since 08:44, just after waking)" added. Any other failure is handled at once, as before.
+  failing since 08:44, just after waking)" added. Graph or OneNote throttling (a 429, or a 503 with a Retry-After;
+  every tool runs at once on a wake) is held the same way (1.7.2); a write whose answer was lost is still never sent
+  again. Any other failure is handled at once, as before.
 - **It logs `alive` hourly.** A silent log means a stuck watcher, not a quiet page.
 
 **`autostart on`** copies both programs to `%LOCALAPPDATA%\Programs\onenote-sync` (unless they're

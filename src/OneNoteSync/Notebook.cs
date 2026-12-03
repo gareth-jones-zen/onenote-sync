@@ -52,10 +52,17 @@ public interface IOneNote
 /// create could make the week's page twice (a deliberate change from the Python, which retried).</summary>
 public sealed class DeliveryUnknownException(string message, Exception? inner = null) : Exception(message, inner);
 
-/// <summary>OneNote answered a request with an error.</summary>
-public sealed class OneNoteException(int status, string message) : Exception(message)
+/// <summary>OneNote answered a request with an error. A throttle (a 429, or a 503 with a Retry-After: M365Graph's
+/// GraphRequestException.IsThrottle) is <see cref="Throttled"/>, which WinBackground's Settle holds just after a wake
+/// (1.7.2), as it does Graph's own; any other status isn't.</summary>
+public sealed class OneNoteException(int status, string message, TimeSpan? retryAfter = null) : Exception(message), WinBackground.IThrottledFailure
 {
     public int Status { get; } = status;
+
+    /// <summary>What the reply's Retry-After asked for (uncapped), or null when it had none.</summary>
+    public TimeSpan? RetryAfter { get; } = retryAfter;
+
+    public bool Throttled => M365Graph.GraphRequestException.IsThrottle((System.Net.HttpStatusCode)Status, RetryAfter);
 }
 
 /// <summary>The notebook, or its section, isn't among those this person can open (1.7.0): not shared with them, or

@@ -151,7 +151,7 @@ public sealed class GraphNotebook : IOneNote
         var message = Said(status, method, url, Encoding.UTF8.GetString(reply.Body));
         if (write && status >= 500)
             throw new DeliveryUnknownException($"{message} (not sent again: it may have been applied)");
-        throw new OneNoteException(status, message);
+        throw new OneNoteException(status, message, reply.RetryAfter);
     }
 
     private static string Said(int status, HttpMethod method, string url, string body) =>

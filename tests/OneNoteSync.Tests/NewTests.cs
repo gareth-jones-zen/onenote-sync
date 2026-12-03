@@ -465,6 +465,37 @@ public class GraphNotebookTests
     }
 
     [Fact]
+    public void Graph_throttling_that_outlasts_the_tries_is_a_throttle_but_a_write_that_may_have_gone_is_not()
+    {
+        // 1.7.2: a 429, or a 503 with a Retry-After, is Throttled (Settle holds it just after a wake); a 503 without
+        // one is an outage, and a 503 to a write is still never sent again.
+        static HttpResponseMessage Busy(HttpStatusCode status, int? seconds)
+        {
+            var busy = Answer(status, Encoding.UTF8.GetBytes("{\"error\":{\"code\":\"ApplicationThrottled\"}}"));
+            if (seconds is { } s)
+                busy.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(s));
+            return busy;
+        }
+        var (throttled, tried, waits) = Make((_, _) => Busy(HttpStatusCode.TooManyRequests, 3600));
+        var error = Assert.Throws<OneNoteException>(() => throttled.Content("p"));
+        Assert.True(error.Throttled);
+        Assert.Equal(TimeSpan.FromHours(1), error.RetryAfter);
+        Assert.Equal(WinBackground.TransientKind.Throttled, WinBackground.Transient.Kind(error));
+        Assert.Equal(5, tried.Requests.Count);
+        Assert.All(waits, w => Assert.Equal(TimeSpan.FromSeconds(60), w));   // capped at a minute a try
+
+        var (unavailable, _, _) = Make((_, _) => Busy(HttpStatusCode.ServiceUnavailable, 2));
+        Assert.True(Assert.Throws<OneNoteException>(() => unavailable.Content("p")).Throttled);
+        var (outage, _, _) = Make((_, _) => Busy(HttpStatusCode.ServiceUnavailable, null));
+        Assert.False(Assert.Throws<OneNoteException>(() => outage.Content("p")).Throttled);
+
+        var (patch, patched, _) = Make((_, _) => Busy(HttpStatusCode.ServiceUnavailable, 2));
+        var lost = Assert.Throws<DeliveryUnknownException>(() => patch.Patch("p", [PatchChange.Replace("ul:1", "x")]));
+        Assert.False(WinBackground.Transient.Is(lost));
+        Assert.Single(patched.Requests);
+    }
+
+    [Fact]
     public void A_create_that_got_a_5xx_isnt_sent_again()
     {
         var handler = new Handler((_, _) => Answer(HttpStatusCode.GatewayTimeout));
@@ -707,6 +738,20 @@ public class LockAndWatcherTests
         Assert.Empty(notes);
         Assert.Equal(3, pulls);
         Assert.Equal(2, log.Count(l => l.StartsWith("settle: held, not notified: pull failed", StringComparison.Ordinal)));
+        Assert.Contains(log, l => l.StartsWith("settle: pull worked on try 3", StringComparison.Ordinal));
+        Assert.DoesNotContain(log, l => l.StartsWith("pull failed", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Just_after_a_wake_onenote_throttling_is_held_and_not_notified()
+    {
+        // 1.7.2: every tool runs at once on a wake and Graph throttles the burst (3 Dec 2026).
+        var clock = new Clock();
+        var (log, notes, pulls) = RunWatcher(n => n <= 2 ? new OneNoteException(429, "OneNote said 429 to GET /me/onenote/pages: throttled") : null,
+            10, clock, Utc(clock.Now).AddSeconds(-20));
+        Assert.Empty(notes);
+        Assert.Equal(3, pulls);
+        Assert.Equal(2, log.Count(l => l.StartsWith("settle: held, not notified: pull failed", StringComparison.Ordinal) && l.Contains("(throttled:", StringComparison.Ordinal)));
         Assert.Contains(log, l => l.StartsWith("settle: pull worked on try 3", StringComparison.Ordinal));
         Assert.DoesNotContain(log, l => l.StartsWith("pull failed", StringComparison.Ordinal));
     }
