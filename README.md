@@ -242,7 +242,9 @@ with both is refused.
   not notified or counted. If it's still failing once the window has passed, it's handled as above, with "(also
   failing since 08:44, just after waking)" added. Graph or OneNote throttling (a 429, or a 503 with a Retry-After;
   every tool runs at once on a wake) is held the same way (1.7.2); a write whose answer was lost is still never sent
-  again. Any other failure is handled at once, as before.
+  again. Any other failure is handled at once, as before. From 1.7.3 the tools share a cap of three Outlook requests
+  in flight at once (background-tools-lib's); onenote-sync calls only OneNote, which isn't Outlook's, so it's never
+  held by it.
 - **It logs `alive` hourly.** A silent log means a stuck watcher, not a quiet page.
 
 **`autostart on`** copies both programs to `%LOCALAPPDATA%\Programs\onenote-sync` (unless they're
