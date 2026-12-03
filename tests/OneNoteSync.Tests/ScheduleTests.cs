@@ -103,4 +103,49 @@ public sealed class ScheduleTests : IDisposable
         public IReadOnlyDictionary<string, string>? Status() =>
             new Dictionary<string, string> { ["state"] = "Running", ["description"] = Description };
     }
+
+    /// <summary>A task Task Scheduler won't change: Enable refused (worth a retry), Disable another copy's.</summary>
+    private sealed class RefusingTask : ITask
+    {
+        public string Name => AutoStart.TaskName;
+        public string Enable(string exe, IReadOnlyList<string> args, string? workingDir) => Enable(exe, args, workingDir, TaskSchedule.Watcher);
+        public string Enable(string exe, IReadOnlyList<string> args, string? workingDir, TaskSchedule schedule) =>
+            throw new TaskChangeException("Task Scheduler refused the change: access is denied", retry: true);
+        public bool Disable() => throw new TaskOwnedElsewhereException(Name, @"\right-hand\alex\", @"C:\other\onenote-sync-background.exe",
+            @"'onenote-sync watch' runs another copy's exe (C:\other\onenote-sync-background.exe): turn it off there");
+        public bool Stop() => true;
+        public IReadOnlyDictionary<string, string>? Status() => null;
+    }
+
+    [Fact]
+    public void A_refused_task_change_is_one_line_and_exit_1()
+    {
+        var path = Path.Combine(dir, "onenote-sync.toml");
+        File.WriteAllText(path, Notebook + Pull);
+        // Running from the install folder, so `autostart on` copies nothing.
+        var programs = Path.Combine(dir, "Programs", "onenote-sync");
+        (int, string, string) Run(string action)
+        {
+            var (output, errors) = (new StringWriter(), new StringWriter());
+            var code = Cli.Run(["--config", path, "autostart", action], new CliHost
+            {
+                Out = output, Err = errors, Task = () => new RefusingTask(), ProgramDir = programs,
+                Env = name => name == "LOCALAPPDATA" ? dir : null,
+            });
+            return (code, output.ToString(), errors.ToString());
+        }
+
+        var (code, output, errors) = Run("on");
+        Assert.Equal(1, code);
+        Assert.Equal("", output);
+        Assert.Equal("Task Scheduler refused the change: access is denied. Run `autostart on` again in a minute." + Environment.NewLine, errors);
+        Assert.False(Directory.Exists(programs));
+
+        (code, output, errors) = Run("off");
+        Assert.Equal(1, code);
+        Assert.Equal("", output);
+        Assert.Single(errors.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
+        Assert.DoesNotContain("again in a minute", errors);
+        Assert.DoesNotContain("Exception", errors);
+    }
 }

@@ -253,6 +253,19 @@ public static class Cli
 
     private static int Autostart(string action, Config config, CliHost host)
     {
+        try
+        {
+            return AutostartChange(action, config, host);
+        }
+        catch (WinBackground.TaskChangeException error)
+        {
+            // Task Scheduler refused the change (or another copy owns the task): one line, exit 1 (1.7.1).
+            return WinBackground.TaskChangeException.Report(error, host.Err, $"autostart {action}");
+        }
+    }
+
+    private static int AutostartChange(string action, Config config, CliHost host)
+    {
         var task = host.Task();
         if (action == "on")
         {
@@ -285,7 +298,7 @@ public static class Cli
                     ? $"Restarted '{OneNoteSync.AutoStart.TaskName}': the watcher is running the installed version."
                     : "Autostart is off, so there's nothing to restart. `onenote-sync autostart on` turns it on.");
             }
-            catch (InvalidOperationException error)
+            catch (InvalidOperationException error) when (error is not WinBackground.TaskChangeException)
             {
                 host.Err.WriteLine(error.Message);
                 return 1;

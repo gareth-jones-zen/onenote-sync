@@ -251,6 +251,9 @@ running from there already) and registers a Task Scheduler task, `onenote-sync w
 - it runs `onenote-sync-background.exe --config <settings> watch` directly, so there's no window,
   and stopping the task stops the watcher.
 
+When Task Scheduler refuses a change, or the task belongs to another copy, `autostart` prints the reason on one line
+(with "Run `autostart on` again in a minute." where retrying may help) and exits 1 (1.7.1).
+
 ## Building
 
 It's .NET 11, published as Native AOT. It needs [background-tools-lib](https://github.com/gareth-jones-zen/background-tools-lib)
