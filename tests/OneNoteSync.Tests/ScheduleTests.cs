@@ -5,24 +5,13 @@ namespace OneNoteSync.Tests;
 /// <summary>[schedule], background-tools-lib's shared scheduling settings (1.4.0), and the old [pull] form.</summary>
 public sealed class ScheduleTests : IDisposable
 {
-    private readonly string dir = Path.Combine(Path.GetTempPath(), "onenote-sync-schedule-" + Guid.NewGuid().ToString("N"));
+    private readonly string dir = TestTemp.NewFolder("schedule");
     private const string Notebook = "[notebook]\nowner = \"me\"\nname = \"N\"\nsection = \"S\"\n";
     private const string Pull = "[pull]\nfolder = \"C:/pulled\"\n";
     private static readonly DateTime Saturday = new(2026, 11, 14, 10, 0, 0);
     private static readonly DateTime Monday = new(2026, 11, 9);
 
-    public ScheduleTests() => Directory.CreateDirectory(dir);
-
-    public void Dispose()
-    {
-        try
-        {
-            Directory.Delete(dir, true);
-        }
-        catch (IOException)
-        {
-        }
-    }
+    public void Dispose() => TestTemp.Delete(dir);
 
     private Config Load(string text, string name = "onenote-sync.toml")
     {

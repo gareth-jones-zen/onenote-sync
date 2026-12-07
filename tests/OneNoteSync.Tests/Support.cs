@@ -38,8 +38,7 @@ public sealed class TempDir : IDisposable
 {
     public TempDir()
     {
-        Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "onenote-sync-tests-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(Path);
+        Path = TestTemp.NewFolder("sync");
         File.WriteAllText(Combine("config.toml"), Fixtures.Settings, new UTF8Encoding(false));
         Markdown = Combine("2026-11-09.md");
         File.WriteAllText(Markdown, Fixtures.Update, new UTF8Encoding(false));
@@ -56,14 +55,5 @@ public sealed class TempDir : IDisposable
     public PostResult Post(IOneNote notebook, bool dryRun = true, bool force = false, string? date = null) =>
         OneNoteSync.Post.Run(Config, notebook, Markdown, date, dryRun, force, Lines.Add);
 
-    public void Dispose()
-    {
-        try
-        {
-            Directory.Delete(Path, true);
-        }
-        catch (IOException)
-        {
-        }
-    }
+    public void Dispose() => TestTemp.Delete(Path);
 }
