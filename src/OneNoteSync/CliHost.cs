@@ -31,6 +31,9 @@ public sealed class CliHost
         return held.Acquire(seconds) ? held : null;
     };
 
+    /// <summary>"Now", for the write door's pause and the journal (tests give a fixed one).</summary>
+    public Func<DateTimeOffset>? Clock { get; init; }
+
     /// <summary>The folder the running program is in, which autostart copies from.</summary>
     public string ProgramDir { get; init; } = AppContext.BaseDirectory;
 

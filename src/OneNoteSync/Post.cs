@@ -22,7 +22,10 @@ public sealed record PostResult(string Page, bool Created, bool Posted);
 /// 4. Stops if the section was changed by hand since this tool last posted to it (or holds anything, if it never
 ///    has), showing what's there. force replaces it anyway.
 /// 5. Saves the page's HTML to the backups folder (the exact bytes as fetched), then replaces only that list.
-/// 6. Reads the page back: your section must read as posted, and every other section as it was.</summary>
+/// 6. Reads the page back: your section must read as posted, and every other section as it was.
+/// With a <see cref="PostGate"/> (1.8.0, as the command line always gives one), each write asks the write door first:
+/// the page's creation and the section's PATCH are held (<see cref="HeldException"/>) by a hard or unreadable pause,
+/// and the section by the outbound guard's findings; the preview shows what the door would say.</summary>
 public static partial class Post
 {
     [GeneratedRegex(@"\d{4}-\d{2}-\d{2}", RegexOptions.CultureInvariant)]
@@ -56,7 +59,7 @@ public static partial class Post
         string.Join("\n", UnifiedDiff.Lines(a.Split('\n'), b.Split('\n'), from, to, 0));
 
     public static PostResult Run(Config config, IOneNote notebook, string markdownPath, string? date = null, bool dryRun = true,
-        bool force = false, Action<string>? log = null, Func<DateTime>? clock = null)
+        bool force = false, Action<string>? log = null, Func<DateTime>? clock = null, PostGate? gate = null)
     {
         log ??= Console.WriteLine;
         clock ??= () => DateTime.Now;
@@ -71,6 +74,8 @@ public static partial class Post
             throw new RefusedException($"No bullets under a '# {name}' heading in {fileName}.");
         var week = WeekOf(markdownPath, date);
         var newText = Markdown.Plain(items);
+        var content = Markdown.Render(items);
+        string Where(string title) => $"{config.NotebookName}: {title}";
 
         IReadOnlyList<PageInfo> listed = notebook.DatedPages();
         var found = listed.FirstOrDefault(p => p.Date == week);
@@ -106,8 +111,10 @@ public static partial class Post
             if (dryRun)
             {
                 log($"\n{name}, as it would be posted:\n{newText}");
+                gate?.ShowPreview(Where(title), content);
                 return new PostResult(title, false, false);
             }
+            gate?.Before(Where(title), content);
             string id;
             try
             {
@@ -168,17 +175,22 @@ public static partial class Post
         if (dryRun)
         {
             log($"Would replace '{name}' on '{found.Title}':\n{(diff.Length > 0 ? diff : newText)}");
+            gate?.ShowPreview(Where(found.Title), content);
             return new PostResult(found.Title, false, false);
         }
+        if (created)
+            gate?.Again();
+        else
+            gate?.Before(Where(found.Title), content);
 
         Directory.CreateDirectory(config.Backups);
         var backup = PyPath.Pure(Path.Combine(config.Backups, $"{week}-{clock():yyyyMMdd-HHmmss}.html"));
         File.WriteAllBytes(backup, beforeBytes);   // the exact bytes (the Python's text mode wrote CR CR LF)
-        var content = Markdown.Render(items);
         var change = lists.Count > 0
             ? PatchChange.Replace(lists[0].Id, content)
             : PatchChange.InsertAfter(head.Id, content);
         Patch(notebook, found.Id, change, log);
+        gate?.Sent();   // answered or not: it may have landed
 
         var after = StrictUtf8.GetString(notebook.Content(found.Id, ids: true));
         if (PageHtml.Section(after, name).Heading is null)

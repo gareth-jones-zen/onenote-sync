@@ -44,15 +44,17 @@ onenote-sync post <file.md>         show what would be posted to your section (c
 onenote-sync post <file.md> --yes   post it (--force replaces a section changed by hand, or makes a page whose create went unanswered)
 onenote-sync watch                  pull on a timer; what autostart runs
 onenote-sync autostart on|off|status
+onenote-sync capabilities           what this version honours: pause, outbound-guard (one a line)
 onenote-sync --version
 ```
 
 `--config <file>`, before the command, uses another settings file. `post --date yyyy-mm-dd` names
-the week's Monday when the file name has no date. A `pull` or `post` run by hand waits for another
-one already in progress (up to 10 minutes).
+the week's Monday when the file name has no date. `post --allow-term ALIAS` and `post --allow ID`
+(each repeatable) send past one finding of the outbound guard, by hand, on the record (below). A
+`pull` or `post` run by hand waits for another one already in progress (up to 10 minutes).
 
-**Exit codes:** 0 done; 1 refused or failed; 2 settings, arguments or sign-in; 3 another watcher is
-already running.
+**Exit codes:** 0 done; 1 refused or failed; 2 settings, arguments or sign-in, or a post held by a
+pause or the outbound guard (nothing posted); 3 another watcher is already running.
 
 ## Sharing settings with other tools: `base`
 
@@ -109,6 +111,12 @@ Also:
 - `[review]` (1.7.0, optional; usually `source = "onenote-sync"` here, with the file from the base): where a notebook
   you can't read is raised (below). `file`, `source`, and `lock` optional, as background-tools-lib's `ReviewSettings`.
   Without it, that's only logged.
+- `pause_file` (top level, usually in the base): the pause file `right-hand pause` writes
+  (`%EA_LOCAL%/pause.json`). Without it, `post` is never paused.
+- `org_domains` (top level, usually in the base): the organisation's email domains, such as `["example.com"]`, for
+  the outbound guard. Default none: every reader counts as outside.
+- `journal_file` (top level, usually in the base): the activity journal, where a post sent with an override is
+  recorded. Without it, an override is only logged.
 
 Paths may use `~` and `%VARIABLES%`; a relative path is relative to the settings file. The file is
 read strictly: a key or table given twice is an error, not a silent override.
@@ -197,6 +205,9 @@ is never posted, so review notes can sit underneath.
 6. **It reads the page back:** your section must read exactly as posted, and every other section as
    it was. Otherwise it says so, and where the backup is.
 
+Before the page is created and before your list is replaced, **the write door** decides whether it may go: see
+[Pause and the outbound guard](#pause-and-the-outbound-guard).
+
 **OneNote sometimes takes the heading with the list it replaces.** It keeps some headings inside the
 list that follows them. That happened on a real weekly page and not on others, so after replacing,
 post checks for your heading and puts it back if it's gone. OneNote's API has no delete, and an
@@ -214,6 +225,50 @@ at the bottom of the section in OneNote, and if the page is there, open it (that
 and run again; if it isn't, run again with `--force` to create it. The record clears itself when
 the week's page is found or made. A page the tool has just created can answer "not found" for a few
 seconds; it waits.
+
+## Pause and the outbound guard
+
+`post --yes` is the only thing onenote-sync writes to OneNote, and it's always run by hand; `pull`, `pages`,
+`status` and the watcher only read, and are never held. Each of post's writes (creating the week's page, replacing
+your list) first asks background-tools-lib's write door, which runs the pause and then the outbound guard. A held
+post exits 2 with nothing posted, and prints why.
+
+**The pause** (`pause_file`). Under a soft pause (`right-hand pause`), a post you run by hand goes, with a line
+saying so ("...: this goes because you ran it by hand."). A hard pause (`right-hand pause --hard`), for everything
+or for `onenote-sync` alone, refuses it: "`right-hand resume` first". A pause file that's there but won't read
+refuses it too (fail closed). A pause taken between creating the week's page and replacing your list stops the
+list; the empty page is found by the next post.
+
+**The outbound guard** reads its tiers from the settings file's folder: `outbound-guard-kit.toml` (required: the
+kit writes it), an organisation's `outbound-guard-<word>.toml` and your own `outbound-guard.toml` (both optional).
+It checks your section as it's about to be posted (the HTML of your list) and holds it for a need-to-know term or a
+mis-hearing of one, a personnel phrase, a secret, a draft marker, and personal data or an internal host name when
+the page's readers count as outside. **The readers are the notebook's owner** (`[notebook] owner`, or your
+`login_hint` when it's `me`): a notebook in an organisation member's OneDrive is shared inside the organisation, so
+with `org_domains` set it's checked as internal; with neither known, as external. A tier that won't read, or a
+missing kit tier, holds every post, naming the file but not what's in it.
+
+What's held is named by alias or rule, never the term, with the line masked:
+
+```
+onenote-sync post 2026-11-09.md --yes
+outbound guard (internal): held, nothing sent: 1 finding:
+  need-to-know code name A: body line 3: "█████ - design done"   (--allow-term "code name A" to send it anyway)
+```
+
+**An override is per post, per finding, and only by hand:** `--allow-term "code name A"` or `--allow secret-1`
+(each repeatable) with `--yes`; never from settings. The post then goes, says what was overridden, and writes one
+journal line per override (`what = "override"`, `by = "hand"`, the finding's kind and handle, the page with any
+term redacted, a SHA-256 of what was sent). An `--allow` that matches nothing is said so, and changes nothing.
+
+**The preview shows the same**, without holding or logging anything: the pause line and the guard's findings, as
+`--yes` would meet them.
+
+**Nothing onenote-sync prints or logs carries a term.** post's own lines that quote the markdown or the page (the
+preview, the difference when your section was changed by hand, a read-back that differs) have each term, heard form
+and pattern replaced by `[alias]`. What's posted to OneNote is your text as written.
+
+**Capabilities:** `onenote-sync capabilities` prints `pause` and `outbound-guard`, for `right-hand pause status`.
 
 ## Keeping it current: `watch` and `autostart`
 

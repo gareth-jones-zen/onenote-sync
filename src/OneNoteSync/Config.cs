@@ -45,6 +45,9 @@ public sealed record PostSettings(string Section, IReadOnlyList<string> Headings
 ///     state_file = "..."                      # optional: what was last posted to each page
 ///     log_file = "..."                        # optional
 ///     backups = "..."                         # optional: each page's HTML, saved before every post
+///     pause_file = "%EA_LOCAL%/pause.json"    # optional (usually from the base): post --yes asks it first
+///     org_domains = ["example.com"]           # optional (usually from the base): the outbound guard's inside
+///     journal_file = "%EA_LOCAL%/journal.jsonl"   # optional (usually from the base): overrides are journalled
 ///
 ///     [notebook]
 ///     owner = "colleague@example.com"         # whose OneDrive the notebook is in; "me" for your own
@@ -99,7 +102,8 @@ public sealed partial class Config
     /// <summary>Every top-level setting: what a base file may supply.</summary>
     public static readonly string[] KnownKeys =
         ["login_hint", "tenant", "msal_cache", "state_file", "log_file", "backups", "notebook", "pull", "post", "status", "schedule",
-         "review", WinBackground.Settling.SettingName];
+         "review", WinBackground.Settling.SettingName, WinBackground.Pause.SettingName, BackgroundTools.Outbound.OutboundGuard.OrgDomainsSetting,
+         "journal_file"];
 
     /// <summary>The watcher's defaults, as before [schedule] (1.4.0): every 15 minutes, 07:00-19:00, Mon-Fri.</summary>
     public static readonly WinBackground.ScheduleSettings DefaultSchedule = new()
@@ -150,6 +154,22 @@ public sealed partial class Config
     /// <summary>[review], or null (1.7.0): where a notebook you can't read is raised, as one access/refused item.
     /// Without it, that's only logged.</summary>
     public ReviewQueue.ReviewSettings? Review { get; init; }
+
+    /// <summary>pause_file (1.8.0, usually from the base): the pause `right-hand pause` writes; post --yes asks it before
+    /// it writes. Null: never paused.</summary>
+    public string? PauseFile { get; init; }
+
+    /// <summary>org_domains (1.8.0, usually from the base): the organisation's email domains, for the outbound guard's
+    /// profile. Empty: every reader counts as outside.</summary>
+    public IReadOnlyList<string> OrgDomains { get; init; } = [];
+
+    /// <summary>journal_file (1.8.0, usually from the base): the activity journal, where a post sent with an override
+    /// is recorded. Null: not journalled.</summary>
+    public string? JournalFile { get; init; }
+
+    /// <summary>The settings file's folder: where the outbound guard's tiers are (outbound-guard-kit.toml and the
+    /// rest).</summary>
+    public string Folder => System.IO.Path.GetDirectoryName(Path)!;
 
     /// <summary>The notebook and section as one name: what an access item and its record are keyed by.</summary>
     public string NotebookName => $"{Notebook} / {Section}";
@@ -293,9 +313,20 @@ public sealed partial class Config
             }
         }
 
+        IReadOnlyList<string> orgDomains = [];
+        if (raw.TryGetValue(BackgroundTools.Outbound.OutboundGuard.OrgDomainsSetting, out var od))
+        {
+            if (od is not TomlArray domainArray || domainArray.Any(d => d is not string { Length: > 0 }))
+                throw new UsageException($"org_domains in {full} should be a list of email domains, such as [\"example.com\"].");
+            orgDomains = domainArray.Cast<string>().ToList();
+        }
+
         return new Config
         {
             Path = full,
+            PauseFile = Truthy(raw, WinBackground.Pause.SettingName) ? PathSetting(Str(raw[WinBackground.Pause.SettingName]), folder, env) : null,
+            OrgDomains = orgDomains,
+            JournalFile = Truthy(raw, "journal_file") ? PathSetting(Str(raw["journal_file"]), folder, env) : null,
             Review = review,
             Owner = Str(notebook["owner"]),
             Notebook = Str(notebook["name"]),

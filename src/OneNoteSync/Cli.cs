@@ -5,14 +5,14 @@ using WinBackground;
 namespace OneNoteSync;
 
 /// <summary>onenote-sync: a shared OneNote section's newest pages, pulled to files; and your section of the week's
-/// page, posted. Exit codes as the Python's: 0 done, 1 refused or failed, 2 settings, arguments or sign-in, 3 a
-/// second watcher.</summary>
+/// page, posted. Exit codes as the Python's: 0 done, 1 refused or failed, 2 settings, arguments or sign-in, or a post
+/// held at the write door (paused, or the outbound guard: nothing posted), 3 a second watcher.</summary>
 public static class Cli
 {
     public const string Prog = "onenote-sync";
 
     private const string Usage =
-        "usage: onenote-sync [-h] [--version] [--config CONFIG] {config,sign-in,pages,pull,status,post,watch,autostart} ...";
+        "usage: onenote-sync [-h] [--version] [--config CONFIG] {config,sign-in,pages,pull,status,post,watch,autostart,capabilities} ...";
 
     // Explicit "\n" throughout (a raw literal would take the .cs file's line endings).
     public const string Help =
@@ -25,15 +25,19 @@ public static class Cli
         "    onenote-sync status [-n N]          how complete the newest pages are (default 2)\n" +
         "    onenote-sync post <file.md>         show what would be posted to your section (changes nothing)\n" +
         "    onenote-sync post <file.md> --yes   post it (--force replaces a section changed by hand, or makes a page whose create went unanswered)\n" +
+        "                                        (a pause or the outbound guard can hold it: exit 2, nothing posted)\n" +
         "    onenote-sync watch                  pull on a timer; what autostart runs\n" +
-        "    onenote-sync autostart on           the watcher at every logon, and now (off, restart, status)\n\n" +
-        "        --date yyyy-mm-dd               post: the week's Monday, if the file name has no date\n\n" +
+        "    onenote-sync autostart on           the watcher at every logon, and now (off, restart, status)\n" +
+        "    onenote-sync capabilities           what this version honours (pause, outbound-guard), one a line\n\n" +
+        "        --date yyyy-mm-dd               post: the week's Monday, if the file name has no date\n" +
+        "        --allow-term ALIAS              post --yes: send anyway past that need-to-know term (repeatable)\n" +
+        "        --allow ID                      post --yes: send anyway past that finding (secret-1, draft, ...; repeatable)\n\n" +
         "options:\n" +
         "  -h, --help       show this help message and exit\n" +
         "  --version        show program's version number and exit\n" +
         "  --config CONFIG  settings file (default %APPDATA%\\onenote-sync\\config.toml)\n";
 
-    private static readonly string[] Commands = ["config", "sign-in", "pages", "pull", "status", "post", "watch", "autostart"];
+    private static readonly string[] Commands = ["config", "sign-in", "pages", "pull", "status", "post", "watch", "autostart", "capabilities"];
 
     public static string Version =>
         typeof(Cli).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0";
@@ -45,6 +49,7 @@ public static class Cli
         public bool DryRun, Yes, Force;
         public int Newest = 2;
         public string? File, Date, Action;
+        public List<string> AllowTerms = [], Allow = [];
     }
 
     private sealed class ArgumentsException(string message) : Exception(message);
@@ -73,6 +78,13 @@ public static class Cli
             return 2;
         }
 
+        if (options.Command == "capabilities")
+        {
+            // What right-hand's `pause status` reads to tell which tools honour the pause (1.8.0).
+            foreach (var capability in BackgroundTools.WriteDoor.WriteDoor.Capabilities)
+                host.Out.WriteLine(capability);
+            return 0;
+        }
         if (options.Command == "config")
         {
             host.Out.WriteLine(options.Config ?? OneNoteSync.Config.CreateDefault(host.Env));
@@ -102,6 +114,17 @@ public static class Cli
         }
 
         var log = Logger.Create(config.LogFile, host.LogEcho, stampEcho: false);
+        PostGate? gate = null;
+        if (options.Command == "post")
+        {
+            // The write door (1.8.0). Its own lines (safe: kinds, aliases, ids) go to the file only, as what's held is
+            // printed to the console by the door; post's own lines, which can quote the page, have each need-to-know
+            // term replaced by its alias.
+            gate = PostGate.Open(config, BackgroundTools.Outbound.Allowances.From(options.AllowTerms, options.Allow),
+                host.Out, host.Err, Logger.Create(config.LogFile), host.Clock);
+            var unredacted = log;
+            log = line => unredacted(gate.Redact(line));
+        }
         try
         {
             if (options.Command == "sign-in")
@@ -134,12 +157,16 @@ public static class Cli
                     OneNoteSync.Pull.Run(config, notebook, options.DryRun, log);
                 else
                 {
-                    Post.Run(config, notebook, options.File!, options.Date, dryRun: !options.Yes, force: options.Force, log: log);
+                    Post.Run(config, notebook, options.File!, options.Date, dryRun: !options.Yes, force: options.Force, log: log, gate: gate);
                     if (!options.Yes)
                         host.Out.WriteLine("\nNothing has changed. Run again with --yes to post.");
                 }
             }
             return 0;
+        }
+        catch (HeldException held)
+        {
+            return held.ExitCode;   // what held it has been printed and logged
         }
         catch (RefusedException error)
         {
@@ -154,7 +181,7 @@ public static class Cli
         catch (Exception error)
         {
             // Python printed a traceback here; the type and message are what it ended with.
-            host.Err.WriteLine(WinBackground.FailureText.Line(error));
+            host.Err.WriteLine(gate?.Redact(WinBackground.FailureText.Line(error)) ?? WinBackground.FailureText.Line(error));
             return 1;
         }
     }
@@ -221,6 +248,17 @@ public static class Cli
                     break;
                 case ("post", _) when arg.StartsWith("--date=", StringComparison.Ordinal):
                     options.Date = arg["--date=".Length..];
+                    break;
+                case ("post", "--allow-term" or "--allow"):
+                    if (++i >= argv.Count)
+                        throw new ArgumentsException($"argument {arg}: expected one argument");
+                    (arg == "--allow" ? options.Allow : options.AllowTerms).Add(argv[i]);
+                    break;
+                case ("post", _) when arg.StartsWith("--allow-term=", StringComparison.Ordinal):
+                    options.AllowTerms.Add(arg["--allow-term=".Length..]);
+                    break;
+                case ("post", _) when arg.StartsWith("--allow=", StringComparison.Ordinal):
+                    options.Allow.Add(arg["--allow=".Length..]);
                     break;
                 default:
                     if (arg.StartsWith('-') && arg != "-")
